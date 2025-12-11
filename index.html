@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Coaching Fee EMI Scheduler</title>
+  <style>
+    :root{
+      --bg:#0f172a; --accent:#06b6d4; --muted:#94a3b8; --glass: rgba(255,255,255,0.04);
+    }
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial; background: linear-gradient(180deg,#071029 0%, #09263a 100%); color:#e6eef6; margin:0; padding:28px;}
+    .container{max-width:1100px; margin:0 auto;}
+    h1{font-size:22px; margin:6px 0 18px; color:var(--accent);} 
+    .grid{display:grid; grid-template-columns:1fr 520px; gap:20px; align-items:start}
+    .card{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border:1px solid rgba(255,255,255,0.04); padding:16px; border-radius:10px;}
+    form .row{display:flex; gap:8px; margin-bottom:8px}
+    label{font-size:12px; color:var(--muted); width:120px}
+    input, select{flex:1; padding:8px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.06); background:transparent; color:inherit}
+    button{background:linear-gradient(90deg,var(--accent),#7c3aed); color:#00121a; border:none; padding:10px 14px; border-radius:8px; cursor:pointer}
+    button.secondary{background:transparent; border:1px solid rgba(255,255,255,0.06); color:var(--accent)}
+    table{width:100%; border-collapse:collapse; margin-top:12px}
+    th, td{padding:10px; text-align:left; font-size:13px}
+    thead th{background:linear-gradient(90deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01)); color:var(--muted); position:sticky; top:0}
+    .pill{display:inline-block; padding:6px 8px; border-radius:999px; font-size:12px; background:var(--glass); color:var(--muted)}
+    .small{font-size:12px; color:var(--muted)}
+    .emi-list{font-size:13px; color:#dff8fb; margin-top:6px}
+    .controls{display:flex; gap:8px; margin-top:8px}
+    .export{background:transparent; border:1px dashed rgba(255,255,255,0.06); padding:8px 10px; border-radius:8px; color:var(--muted); cursor:pointer}
+    @media (max-width:980px){.grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Coaching Fee EMI Scheduler</h1>
+    <div class="grid">
+      <div class="card">
+        <h3 style="margin:0 0 12px;color:#fff">Add Student / Admission</h3>
+        <form id="admissionForm">
+          <div class="row"><label>Admission Date</label><input type="date" id="admissionDate" required></div>
+          <div class="row"><label>Total Fee (₹)</label><input type="number" id="totalFee" min="0" value="35000" required></div>
+          <div class="row"><label>Received on Admission (₹)</label><input type="number" id="receivedAdmission" min="0" value="5000" required></div>
+          <div class="row"><label>Course Duration</label>
+            <select id="durationType"><option value="months">Months</option><option value="days">Days</option></select>
+            <input type="number" id="durationValue" min="1" value="6" style="width:120px">
+          </div>
+          <div class="row"><label>EMI Start Date</label><input type="date" id="emiStartDate" title="If empty, EMI starts one month after admission"></div>
+          <div class="row"><label>Notes</label><input type="text" id="notes" placeholder="e.g. course name or student id"></div>
+          <div style="display:flex;gap:8px;margin-top:10px">
+            <button type="submit">Add Admission</button>
+            <button type="button" id="clearBtn" class="secondary">Clear Form</button>
+          </div>
+          <div class="small" style="margin-top:10px">EMIs = number of months (if Months selected). EMI amounts rounded; total EMIs sum equals balance.</div>
+        </form>
+        <div class="controls">
+          <button id="downloadCsv" class="export">Export CSV</button>
+          <button id="downloadSchedule" class="export">Export EMI Schedules</button>
+          <button id="clearAll" class="export">Clear All Data</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 12px;color:#fff">Admissions Table</h3>
+        <div style="overflow:auto; max-height:520px">
+          <table id="admissionTable">
+            <thead>
+              <tr>
+                <th>#</th><th>Admission Date</th><th>Total Fee (₹)</th><th>Received (₹)</th><th>Duration</th>
+                <th>1st EMI Date</th><th>EMIs (count)</th><th>EMI Dates</th><th>Balance (₹)</th><th>Notes</th><th>Action</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <footer class="small">Tip: If you select Months = 5, exactly 5 EMIs will be generated and shown.</footer>
+      </div>
+    </div>
+  </div>
+
+<script>
+// helpers
+function addMonthsSafe(date, months){
+  const d = new Date(date.getTime());
+  const day = d.getDate();
+  d.setMonth(d.getMonth() + months);
+  if (d.getDate() !== day) d.setDate(0);
+  return d;
+}
+function formatDateISO(date){ const d=new Date(date); if(isNaN(d))return''; return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function formatDatePretty(date){ const d=new Date(date); if(isNaN(d))return''; return d.toLocaleDateString(); }
+
+// store
+let admissions = [];
+
+// dom
+const form = document.getElementById('admissionForm');
+const tableBody = document.querySelector('#admissionTable tbody');
+const downloadCsvBtn = document.getElementById('downloadCsv');
+const downloadScheduleBtn = document.getElementById('downloadSchedule');
+const clearBtn = document.getElementById('clearBtn');
+const clearAllBtn = document.getElementById('clearAll');
+
+form.addEventListener('submit', (e)=>{
+  e.preventDefault();
+  const admVal = document.getElementById('admissionDate').value;
+  const admissionDate = admVal ? new Date(admVal) : null;
+  const totalFee = Math.round(parseFloat(document.getElementById('totalFee').value) || 0);
+  const received = Math.round(parseFloat(document.getElementById('receivedAdmission').value) || 0);
+  const durationType = document.getElementById('durationType').value;
+  const durationValue = parseInt(document.getElementById('durationValue').value) || 0;
+  const emiStartInputVal = document.getElementById('emiStartDate').value;
+  const emiStartInput = emiStartInputVal ? new Date(emiStartInputVal) : null;
+  const notes = document.getElementById('notes').value || '';
+
+  if (!admissionDate){ alert('Please enter admission date.'); return; }
+  if (totalFee <= 0){ alert('Please enter total fee.'); return; }
+  if (received < 0 || received > totalFee){ alert('Received invalid.'); return; }
+  if (durationValue <= 0){ alert('Enter valid duration.'); return; }
+
+  // If user selected Months => create that many EMIs
+  let installments = 0;
+  if (durationType === 'months') installments = durationValue;
+  else installments = Math.max(1, Math.round(durationValue / 30));
+
+  const balance = Math.max(0, totalFee - received);
+
+  // compute integer EMI amounts so sum equals balance
+  let emiAmounts = [];
+  if (installments > 0) {
+    const base = Math.floor(balance / installments);
+    let remainder = balance - (base * installments);
+    for (let i=0;i<installments;i++){
+      if (remainder>0){ emiAmounts.push(base+1); remainder--; }
+      else emiAmounts.push(base);
+    }
+  } else {
+    emiAmounts = [0];
+  }
+
+  // EMI start
+  let firstEmiDate = emiStartInput || addMonthsSafe(admissionDate,1);
+  if (firstEmiDate <= admissionDate) firstEmiDate = addMonthsSafe(admissionDate,1);
+
+  // generate EMI dates equal to installments (if installments=5 => 5 dates)
+  const emiDates = [];
+  for (let i=0;i<installments;i++){
+    const d = addMonthsSafe(firstEmiDate, i);
+    emiDates.push(formatDateISO(d));
+  }
+
+  const entry = {
+    id: Date.now(),
+    admissionDate: formatDateISO(admissionDate),
+    totalFee, received, durationType, durationValue, installments,
+    emiAmounts, emiDates, balance, notes
+  };
+
+  admissions.push(entry);
+  saveToLocal(); renderTable();
+  form.reset(); document.getElementById('totalFee').value=35000; document.getElementById('receivedAdmission').value=5000; document.getElementById('durationValue').value=6;
+});
+
+clearBtn.addEventListener('click', ()=>{ form.reset(); document.getElementById('totalFee').value=35000; document.getElementById('receivedAdmission').value=5000; document.getElementById('durationValue').value=6; });
+clearAllBtn.addEventListener('click', ()=>{ if(!confirm('Delete ALL data?')) return; admissions=[]; saveToLocal(); renderTable(); });
+
+function renderTable(){
+  tableBody.innerHTML='';
+  admissions.forEach((a,idx)=>{
+    const tr = document.createElement('tr');
+    const firstEmi = a.emiDates && a.emiDates.length ? formatDatePretty(a.emiDates[0]) : '';
+    tr.innerHTML = `
+      <td>${idx+1}</td>
+      <td>${formatDatePretty(a.admissionDate)}</td>
+      <td>₹${a.totalFee.toLocaleString()}</td>
+      <td>₹${a.received.toLocaleString()}</td>
+      <td>${a.durationValue} ${a.durationType}</td>
+      <td>${firstEmi}</td>
+      <td>${a.installments}</td>
+      <td><button class="pill" onclick="toggleSchedule('${a.id}')">View</button></td>
+      <td>₹${a.balance.toLocaleString()}</td>
+      <td class="small">${a.notes}</td>
+      <td><button class="secondary" onclick="deleteEntry('${a.id}')">Delete</button></td>
+    `;
+    tableBody.appendChild(tr);
+
+    const tr2 = document.createElement('tr');
+    const td = document.createElement('td'); td.colSpan=11; td.style.display='none'; td.id='sched-'+a.id;
+    let html = '<div class="emi-list">';
+    for (let i=0;i<a.emiDates.length;i++){
+      html += `<div><strong>Installment ${i+1}:</strong> ${formatDatePretty(a.emiDates[i])} — ₹${(a.emiAmounts[i]||0).toLocaleString()}</div>`;
+    }
+    html += '</div>';
+    td.innerHTML = html;
+    tr2.appendChild(td);
+    tableBody.appendChild(tr2);
+  });
+}
+
+window.toggleSchedule = function(id){ const el=document.getElementById('sched-'+id); if(!el) return; el.style.display = el.style.display==='none' ? 'block' : 'none';}
+window.deleteEntry = function(id){ if(!confirm('Delete this admission?')) return; admissions = admissions.filter(x=> String(x.id)!==String(id)); saveToLocal(); renderTable(); }
+
+function saveToLocal(){ try{ localStorage.setItem('admissions_v1', JSON.stringify(admissions)); } catch(e){ console.error('save error',e); } }
+function loadFromLocal(){ try{ const s = localStorage.getItem('admissions_v1'); if(s) admissions = JSON.parse(s); } catch(e){ localStorage.removeItem('admissions_v1'); admissions=[]; } }
+
+downloadCsvBtn.addEventListener('click', ()=>{
+  if(admissions.length===0){ alert('No data'); return; }
+  const rows=[]; rows.push(['Admission Date','TotalFee','Received','DurationType','DurationValue','Installments','EMI Amounts','EMI Dates','Balance','Notes'].join(','));
+  admissions.forEach(a=> rows.push([a.admissionDate,a.totalFee,a.received,a.durationType,a.durationValue,a.installments, `"${a.emiAmounts.join(';')}"`, `"${a.emiDates.join(';')}"`,a.balance, `"${a.notes||''}"`].join(',')));
+  const blob = new Blob([rows.join('\n')],{type:'text/csv'}); const url=URL.createObjectURL(blob); const el=document.createElement('a'); el.href=url; el.download='admissions.csv'; el.click(); URL.revokeObjectURL(url);
+});
+
+downloadScheduleBtn.addEventListener('click', ()=>{
+  if(admissions.length===0){ alert('No data'); return; }
+  const txt = admissions.map(a=>{
+    const lines = [`Admission: ${formatDatePretty(a.admissionDate)} | Total: ₹${a.totalFee} | Received: ₹${a.received} | Balance: ₹${a.balance}`, 'EMI Schedule:'];
+    for(let i=0;i<a.emiDates.length;i++) lines.push(`  ${i+1}. ${formatDatePretty(a.emiDates[i])} - ₹${a.emiAmounts[i]}`);
+    return lines.join('\n');
+  }).join('\n\n-----------------\n\n');
+  const blob = new Blob([txt],{type:'text/plain'}); const url=URL.createObjectURL(blob); const el=document.createElement('a'); el.href=url; el.download='emi_schedules.txt'; el.click(); URL.revokeObjectURL(url);
+});
+
+loadFromLocal(); renderTable();
+</script>
+</body>
+</html>
